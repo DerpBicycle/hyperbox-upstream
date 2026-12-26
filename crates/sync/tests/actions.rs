@@ -630,10 +630,7 @@ async fn an_offline_trash_and_its_undo_survive_a_restart() {
             .0;
         engine.trash(thread).await.unwrap();
         run_for(10).await;
-        engine
-            .restore(vec![(meta.id, meta.folders)])
-            .await
-            .unwrap();
+        engine.restore(vec![(meta.id, meta.folders)]).await.unwrap();
         run_for(10).await;
     }
     let restarted = Fake::new(imap_folders());
