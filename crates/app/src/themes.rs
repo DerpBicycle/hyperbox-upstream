@@ -36,7 +36,8 @@ pub mod qobject {
     impl cxx_qt::Threading for Themes {}
 }
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
@@ -202,10 +203,19 @@ pub(crate) fn save_custom(id: Option<&str>, t: &Theme) -> Result<String, Error> 
         Some(id) => id.strip_prefix("custom:").unwrap_or(id).to_string(),
         None => new_id(&t.name),
     };
-    let path = custom_path(&id)?;
-    std::fs::create_dir_all(dir()).map_err(|e| Error::new(e.to_string()))?;
-    std::fs::write(&path, t.to_json()).map_err(|e| Error::new(e.to_string()))?;
+    write(&custom_path(&id)?, &t.to_json()).map_err(|e| Error::new(e.to_string()))?;
     Ok(format!("custom:{id}"))
+}
+
+/// Writes a theme file in one step: a crash or a full disk leaves the old file.
+fn write(path: &Path, text: &str) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(folder)?;
+    let mut new = tempfile::NamedTempFile::new_in(folder)?;
+    new.write_all(text.as_bytes())?;
+    new.as_file().sync_all()?;
+    new.persist(path)?;
+    Ok(())
 }
 
 pub(crate) fn remove_custom(id: &str) -> Result<(), Error> {
@@ -291,14 +301,8 @@ fn run(op: &str, args: &Value) -> Result<Value, Error> {
         }
         "save" => {
             let t = parse_theme(&tokens, args)?;
-            let id = match args["id"].as_str().filter(|s| !s.is_empty()) {
-                Some(id) => id.strip_prefix("custom:").unwrap_or(id).to_string(),
-                None => new_id(&t.name),
-            };
-            let path = custom_path(&id)?;
-            std::fs::create_dir_all(dir()).map_err(|e| Error::new(e.to_string()))?;
-            std::fs::write(&path, t.to_json()).map_err(|e| Error::new(e.to_string()))?;
-            Ok(json!({ "id": format!("custom:{id}") }))
+            let id = save_custom(args["id"].as_str().filter(|s| !s.is_empty()), &t)?;
+            Ok(json!({ "id": id }))
         }
         "remove" => {
             let path = custom_path(args["id"].as_str().unwrap_or_default())?;
@@ -422,6 +426,21 @@ mod tests {
         assert!(id.starts_with("ros-pine-dawn-"), "{id}");
         assert!(custom_path(&id).is_ok());
         assert!(new_id("!!!").starts_with("theme-"));
+    }
+
+    #[test]
+    fn a_theme_file_is_replaced_not_written_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("themes/moss.json");
+        write(&path, "old").unwrap();
+        // A second name for the old file: a write in place would change it too.
+        let old = folder.path().join("old.json");
+        std::fs::hard_link(&path, &old).unwrap();
+        write(&path, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "old");
+        let files = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(files, 1, "no temporary file stays");
     }
 
     #[test]
