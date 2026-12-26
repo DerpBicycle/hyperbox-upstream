@@ -52,7 +52,8 @@ ReaderPane {
     toolbarVisible: threadId >= 0 || toolbar.paneButtonsShown
     toolbar.ready: thread !== null
     toolbar.place: actions.current && !actions.current.inInbox ? (actions.current.inTrash || actions.current.inSpam ? "trash" : "folder") : "inbox"
-    toolbar.deleteAvailable: actions.current?.canDelete ?? true
+    // In Drafts, Delete discards the thread's draft.
+    toolbar.deleteAvailable: actions.inDrafts ? shell.threadHasDraft : actions.current?.canDelete ?? true
     toolbar.starred: messages.some(m => m.starred)
 
     Connections {
