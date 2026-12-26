@@ -28,6 +28,7 @@ pub mod ffi {
             timestamp: i64,
         ) -> bool;
         fn hyperbox_app_send_pinch(x: f64, y: f64, scale: f64) -> bool;
+        fn hyperbox_app_copy_noise(width: i32, height: i32) -> bool;
     }
 
     extern "RustQt" {
@@ -44,6 +45,11 @@ pub mod ffi {
         /// with it held, 2 releases it.
         #[qinvokable]
         fn mouse(self: &WheelInput, x: f64, y: f64, button: i32, kind: i32) -> bool;
+
+        /// Tests only: a picture of noise on the offscreen platform's own clipboard.
+        #[qinvokable]
+        #[cxx_name = "copyNoise"]
+        fn copy_noise(self: &WheelInput, width: i32, height: i32) -> bool;
 
         /// Tests only: one pointer-motion event inside the offscreen window.
         #[qinvokable]
@@ -172,6 +178,10 @@ impl ffi::WheelInput {
             modifiers,
             timestamp as i64,
         )
+    }
+
+    fn copy_noise(&self, width: i32, height: i32) -> bool {
+        ffi::hyperbox_app_copy_noise(width, height)
     }
 
     fn pinch(&self, x: f64, y: f64, scale: f64) -> bool {

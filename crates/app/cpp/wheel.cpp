@@ -2,7 +2,10 @@
 
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QLoggingCategory>
+#include <QtCore/QRandomGenerator>
+#include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QImage>
 #include <QtGui/QPointingDevice>
 #include <QtGui/QWheelEvent>
 #include <QtGui/QWindow>
@@ -97,6 +100,18 @@ bool hyperbox_app_send_wheel(double x, double y, std::int32_t pixel_dx, std::int
                                                  : Qt::MouseEventNotSynthesized);
     // Delivered now, as the event loop would deliver the Wayland plugin's event.
     return QWindowSystemInterface::flushWindowSystemEvents();
+}
+
+bool hyperbox_app_copy_noise(std::int32_t width, std::int32_t height)
+{
+    if (QGuiApplication::platformName() != "offscreen"_L1)
+        return false;
+    QImage noise(width, height, QImage::Format_RGB32);
+    QRandomGenerator random(1);
+    for (int y = 0; y < height; ++y)
+        random.fillRange(reinterpret_cast<quint32 *>(noise.scanLine(y)), width);
+    QGuiApplication::clipboard()->setImage(noise);
+    return true;
 }
 
 bool hyperbox_app_send_pinch(double x, double y, double scale)
