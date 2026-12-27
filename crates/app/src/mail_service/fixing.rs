@@ -50,7 +50,8 @@ impl Answer {
 
 /// Waits for the Account's first answer after a fix, from `events` (subscribed before the fix
 /// started). `now` gives the engine's state of the Account and whether one of its services is
-/// still blocked; it decides after missed events and at the `limit`.
+/// still blocked; it decides after missed events and at the `limit`. A sync that still runs at the
+/// `limit` works when it is past the sign-in: a first sync can take long.
 pub async fn answer(
     events: &mut Receiver<Event>,
     account: AccountId,
@@ -58,6 +59,7 @@ pub async fn answer(
     now: impl Fn() -> (Option<AccountState>, bool),
 ) -> Answer {
     let deadline = Instant::now() + limit;
+    let mut signed_in = false;
     loop {
         let event = match timeout_at(deadline, events.recv()).await {
             Err(_) => {
@@ -65,6 +67,7 @@ pub async fn answer(
                 return match state.as_ref().and_then(of_state) {
                     Some(Answer::Works) if blocked => Answer::Refused,
                     Some(answer) => answer,
+                    None if signed_in && !blocked => Answer::Works,
                     None => Answer::Failed,
                 };
             }
@@ -83,6 +86,8 @@ pub async fn answer(
                 Some(answer) => return answer,
                 None => {}
             },
+            // A sync has a phase only after the server let the Account in.
+            Event::SyncActivityChanged { account: a } if a == account => signed_in = true,
             Event::ServiceBlocked { account: a, .. } if a == account => return Answer::Refused,
             // Only the Outbox was blocked: a sent Message is the answer.
             Event::Outbox {
@@ -355,5 +360,29 @@ mod tests {
         })
         .await;
         assert_eq!(works, Answer::Works);
+    }
+
+    /// The new password works and the first sync takes longer than the limit: the server let the
+    /// account in, so the answer is not that it failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_sync_that_still_runs_at_the_limit_works() {
+        use hyperbox_conformance::engine::{gmail_account, run_for, setup};
+        use hyperbox_conformance::mail::{Fake, gmail_folders};
+
+        let fake = Fake::new(gmail_folders());
+        fake.script().down = Some(Error::Auth("the password is wrong".into()));
+        let t = setup(gmail_account(), fake.clone()).await;
+        t.start();
+        run_for(1).await;
+        let state = || t.engine.account_state(t.account);
+        assert_eq!(state(), Some(AccountState::SignInNeeded));
+
+        fake.script().down = None;
+        fake.script().sync_delay = Some(ANSWER_LIMIT * 2);
+        let mut events = t.engine.events();
+        t.engine.wake(t.account);
+        let got = answer(&mut events, t.account, ANSWER_LIMIT, || (state(), false)).await;
+        assert_eq!(state(), Some(AccountState::Syncing));
+        assert_eq!(got, Answer::Works);
     }
 }
