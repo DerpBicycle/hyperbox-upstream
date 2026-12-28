@@ -335,30 +335,31 @@ impl Service {
         }
     }
 
-    /// Revokes the grant of a removed Account that signs in with Fastmail, as
-    /// `revoke_google_grants` does at Google: read before the removal deletes it, and sent in the
-    /// background.
-    pub(super) async fn revoke_fastmail_grant(&self, account: &Account) {
-        let Some(secrets) = &self.secrets else {
-            return;
-        };
+    /// The grant of an Account that signs in with Fastmail, with its client. It is read before the
+    /// removal deletes it.
+    pub(super) async fn saved_fastmail_grant(&self, account: &Account) -> Option<(OAuth, String)> {
+        let secrets = self.secrets.as_ref()?;
         if !signs_in_with_fastmail(account) {
-            return;
+            return None;
         }
         let Ok(oauth) = self.backends.fastmail().oauth(account) else {
             log::warn!(
                 "a removed account's Fastmail grant is not revoked: its client is not saved"
             );
-            return;
+            return None;
         };
-        let token = match secrets.load(account.id, SecretKind::RefreshToken).await {
-            Ok(Some(token)) => token,
-            Ok(None) => return,
+        match secrets.load(account.id, SecretKind::RefreshToken).await {
+            Ok(token) => Some((oauth, token?)),
             Err(e) => {
                 log::warn!("a removed account's grant is not revoked: {e}");
-                return;
+                None
             }
-        };
+        }
+    }
+
+    /// Revokes the grant of a removed Account at Fastmail, as `revoke_google_grants` does at
+    /// Google: in the background.
+    pub(super) fn revoke_fastmail_grant(&self, (oauth, token): (OAuth, String)) {
         self.spawn(async move {
             let revoked = hyperbox_auth::revoke_token(
                 oauth.endpoints(),
